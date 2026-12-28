@@ -15,6 +15,7 @@ limitations under the License.
 // Portions Copyright (c) Microsoft Corporation
 
 #include "core/platform/env.h"
+#include "core/platform/model_mapping_budget.h"
 
 #ifdef USE_POSIX_TELEMETRY
 #include "core/platform/posix/telemetry.h"
@@ -540,6 +541,8 @@ class PosixEnv : public Env {
     const FileOffsetType offset_to_page = offset % static_cast<FileOffsetType>(page_size);
     const size_t mapped_length = SafeInt<size_t>(length) + static_cast<size_t>(offset_to_page);
     const FileOffsetType mapped_offset = offset - offset_to_page;
+    std::shared_ptr<ModelMappingBudget::Charge> mapping_charge;
+    ORT_RETURN_IF_ERROR(ModelMappingBudget::Reserve(mapped_length, page_size, mapping_charge));
     void* const mapped_base =
         mmap(nullptr, mapped_length, PROT_READ | PROT_WRITE, MAP_PRIVATE, file_descriptor.Get(), mapped_offset);
 
@@ -547,11 +550,18 @@ class PosixEnv : public Env {
       return ReportSystemError("mmap", file_path);
     }
 
-    mapped_memory =
-        MappedMemoryPtr{reinterpret_cast<char*>(mapped_base) + offset_to_page,
-                        [mapped_base, mapped_length](void*) {
-                          UnmapFile(mapped_base, mapped_length);
-                        }};
+    const auto unmap = [mapped_base, mapped_length](void*) { UnmapFile(mapped_base, mapped_length); };
+    std::unique_ptr<void, decltype(unmap)> rollback{mapped_base, unmap};
+    auto* data = reinterpret_cast<char*>(mapped_base) + offset_to_page;
+    if (mapping_charge) {
+      mapped_memory = MappedMemoryPtr{data, [unmap, charge = std::move(mapping_charge)](void* ptr) mutable {
+                                        unmap(ptr);
+                                        charge.reset();
+                                      }};
+    } else {
+      mapped_memory = MappedMemoryPtr{data, unmap};
+    }
+    static_cast<void>(rollback.release());
 
     return Status::OK();
   }
