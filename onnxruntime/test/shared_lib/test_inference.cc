@@ -4942,6 +4942,43 @@ TEST(CApiTest, RequestLoadCancellation) {
   ASSERT_TRUE(terminated);
 }
 
+TEST(CApiTest, SessionLoadMappingLimitAllowsRetry) {
+  constexpr const ORTCHAR_T* model_path = ORT_TSTR("testdata/conv_qdq_external_ini.onnx");
+  constexpr const ORTCHAR_T* inline_model_path = ORT_TSTR("testdata/mul_1.onnx");
+  const char* mapping_limit = kOrtSessionOptionsModelLoadMappedBytesLimit;
+  Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "session-load-mapping-limit");
+
+  for (const bool use_arena : {false, true}) {
+    SCOPED_TRACE(use_arena);
+    Ort::SessionOptions options;
+    options.SetIntraOpNumThreads(1).SetInterOpNumThreads(1);
+    options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_DISABLE_ALL);
+    if (!use_arena) {
+      options.DisableCpuMemArena();
+      options.DisableMemPattern();
+    }
+    for (const char* limit : {"0", "1", "invalid"}) {
+      SCOPED_TRACE(limit);
+      options.AddConfigEntry(mapping_limit, limit);
+      OrtSession* raw_session = nullptr;
+      const Ort::Status refused{Ort::GetApi().CreateSession(env, model_path, options, &raw_session)};
+      const Ort::Session denied_session{raw_session};
+      EXPECT_EQ(raw_session, nullptr);
+      ASSERT_FALSE(refused.IsOK());
+      EXPECT_EQ(refused.GetErrorCode(),
+                std::string_view{limit} == "invalid" ? ORT_INVALID_ARGUMENT : ORT_MODEL_LOAD_CANCELED);
+    }
+
+    options.AddConfigEntry(mapping_limit, "0");
+    const Ort::Session inline_model{env, inline_model_path, options};
+    EXPECT_EQ(inline_model.GetInputCount(), 1U);
+    options.AddConfigEntry(mapping_limit, "16777216");
+    const Ort::Session retried{env, model_path, options};
+    EXPECT_GT(retried.GetInputCount(), 0U);
+    EXPECT_GT(retried.GetOutputCount(), 0U);
+  }
+}
+
 struct MockGQA : public OrtCustomOp {
   MockGQA() {
     OrtCustomOp::GetMayInplace = [](int** input_index, int** output_index) {

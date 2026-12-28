@@ -374,6 +374,12 @@ static const char* const kOrtSessionOptionsOptimizedModelExternalInitializersMin
 static const char* const kOrtSessionOptionsModelExternalInitializersFileFolderPath =
     "session.model_external_initializers_file_folder_path";
 
+// Optional maximum total size, in bytes, of live file mappings made on the thread opening a
+// session. Each mapping counts the full pages it covers. A mapping over the limit cancels the
+// load with ORT_MODEL_LOAD_CANCELED, including for external weights. An omitted setting leaves
+// mappings unrestricted. This setting covers file mappings only.
+static const char* const kOrtSessionOptionsModelLoadMappedBytesLimit = "session.model_load_mapped_bytes_limit";
+
 // Use this config when saving pre-packed constant initializers to an external data file.
 // This allows you to memory map pre-packed initializers on model load and leave it to
 // to the OS the amount of memory consumed by the pre-packed initializers. Otherwise,

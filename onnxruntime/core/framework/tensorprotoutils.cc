@@ -1621,9 +1621,12 @@ static Status GetFileContent(const Env& env, const std::filesystem::path& file_p
     auto status = env.MapFileIntoMemory(file_path.native().c_str(), offset, length, mapped_memory);
     if (status.IsOK()) {
       IAllocatorUniquePtr<void> raw_buffer(mapped_memory.release(),
-                                           mapped_memory.get_deleter());
+                                           std::move(mapped_memory.get_deleter()));
       external_data.swap(raw_buffer);
       return Status::OK();
+    }
+    if (status.Category() == common::ONNXRUNTIME && status.Code() == common::MODEL_LOAD_CANCELED) {
+      return status;
     }
   }
 

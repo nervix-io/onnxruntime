@@ -35,6 +35,7 @@
 #include "core/graph/model_editor_api_types.h"
 #include "core/graph/ep_api_types.h"
 #include "core/graph/onnx_protobuf.h"
+#include "core/platform/model_mapping_budget.h"
 #include "core/providers/get_execution_providers.h"
 #include "core/session/abi_devices.h"
 #include "core/session/abi_session_options_impl.h"
@@ -918,11 +919,21 @@ ORT_API_STATUS_IMPL(OrtApis::EnableOrtCustomOps, _Inout_ OrtSessionOptions* opti
   API_IMPL_END
 }
 
+static Status SetModelMappingBudget(const OrtSessionOptions* options, ModelMappingBudget& budget) {
+  std::string bytes;
+  if (options && options->GetConfigOptions().TryGetConfigEntry(kOrtSessionOptionsModelLoadMappedBytesLimit, bytes)) {
+    return budget.Set(bytes);
+  }
+  return Status::OK();
+}
+
 ORT_API_STATUS_IMPL(OrtApis::CreateSession, _In_ const OrtEnv* env, _In_ const ORTCHAR_T* model_path,
                     _In_ const OrtSessionOptions* options, _Outptr_ OrtSession** out) {
   API_IMPL_BEGIN
-  std::unique_ptr<onnxruntime::InferenceSession> sess;
   *out = nullptr;
+  ModelMappingBudget mapping_budget;
+  ORT_API_RETURN_IF_STATUS_NOT_OK(SetModelMappingBudget(options, mapping_budget));
+  std::unique_ptr<onnxruntime::InferenceSession> sess;
   ORT_API_RETURN_IF_ERROR(CreateSessionAndLoadModel(options, env, model_path, nullptr, 0, sess));
   ORT_API_RETURN_IF_ERROR(InitializeSession(options, *sess));
   *out = reinterpret_cast<OrtSession*>(sess.release());
@@ -933,6 +944,8 @@ ORT_API_STATUS_IMPL(OrtApis::CreateSession, _In_ const OrtEnv* env, _In_ const O
 ORT_API_STATUS_IMPL(OrtApis::CreateSessionFromArray, _In_ const OrtEnv* env, _In_ const void* model_data,
                     size_t model_data_length, _In_ const OrtSessionOptions* options, _Outptr_ OrtSession** out) {
   API_IMPL_BEGIN
+  ModelMappingBudget mapping_budget;
+  ORT_API_RETURN_IF_STATUS_NOT_OK(SetModelMappingBudget(options, mapping_budget));
   std::unique_ptr<onnxruntime::InferenceSession> sess;
   ORT_API_RETURN_IF_ERROR(CreateSessionAndLoadModel(options, env, nullptr, model_data, model_data_length, sess));
   ORT_API_RETURN_IF_ERROR(InitializeSession(options, *sess));
@@ -2686,11 +2699,13 @@ ORT_API_STATUS_IMPL(OrtApis::CreateSessionWithPrepackedWeightsContainer, _In_ co
                     _In_ const OrtSessionOptions* options, _Inout_ OrtPrepackedWeightsContainer* prepacked_weights_container,
                     _Outptr_ OrtSession** out) {
   API_IMPL_BEGIN
+  ModelMappingBudget mapping_budget;
   std::unique_ptr<onnxruntime::InferenceSession> sess;
   OrtStatus* status = nullptr;
   *out = nullptr;
 
   ORT_TRY {
+    ORT_API_RETURN_IF_STATUS_NOT_OK(SetModelMappingBudget(options, mapping_budget));
     ORT_API_RETURN_IF_ERROR(CreateSessionAndLoadModel(options, env, model_path, nullptr, 0, sess));
     ORT_API_RETURN_IF_ERROR(InitializeSession(options, *sess, prepacked_weights_container));
 
@@ -2711,11 +2726,13 @@ ORT_API_STATUS_IMPL(OrtApis::CreateSessionFromArrayWithPrepackedWeightsContainer
                     _In_ const OrtSessionOptions* options, _Inout_ OrtPrepackedWeightsContainer* prepacked_weights_container,
                     _Outptr_ OrtSession** out) {
   API_IMPL_BEGIN
+  ModelMappingBudget mapping_budget;
   std::unique_ptr<onnxruntime::InferenceSession> sess;
   OrtStatus* status = nullptr;
   *out = nullptr;
 
   ORT_TRY {
+    ORT_API_RETURN_IF_STATUS_NOT_OK(SetModelMappingBudget(options, mapping_budget));
     ORT_API_RETURN_IF_ERROR(CreateSessionAndLoadModel(options, env, nullptr, model_data,
                                                       model_data_length, sess));
     ORT_API_RETURN_IF_ERROR(InitializeSession(options, *sess, prepacked_weights_container));

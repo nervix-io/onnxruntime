@@ -36,6 +36,7 @@ limitations under the License.
 #include "core/common/safeint.h"
 #include "core/common/span_utils.h"
 #include "core/platform/env.h"
+#include "core/platform/model_mapping_budget.h"
 #include "core/platform/scoped_resource.h"
 #if defined(_M_X64) && !defined(_M_ARM64EC)
 #include "core/platform/windows/hardware_core_enumerator.h"
@@ -582,6 +583,8 @@ Status WindowsEnv::MapFileIntoMemory(_In_z_ const ORTCHAR_T* file_path,
   const FileOffsetType mapped_offset = offset - offset_to_granularity;
   assert((mapped_offset % allocation_granularity) == 0);
 
+  std::shared_ptr<ModelMappingBudget::Charge> mapping_charge;
+  ORT_RETURN_IF_ERROR(ModelMappingBudget::Reserve(mapped_length, sysinfo.dwPageSize, mapping_charge));
   void* const mapped_base = MapViewOfFile(file_mapping_handle.get(),
                                           FILE_MAP_READ,
                                           static_cast<DWORD>((mapped_offset >> 32) & 0xFFFFFFFF),
@@ -596,11 +599,18 @@ Status WindowsEnv::MapFileIntoMemory(_In_z_ const ORTCHAR_T* file_path,
                            " - ", std::system_category().message(error_code));
   }
 
-  mapped_memory =
-      MappedMemoryPtr{reinterpret_cast<char*>(mapped_base) + offset_to_granularity,
-                      [mapped_base](void*) {
-                        UnmapFile(mapped_base);
-                      }};
+  const auto unmap = [mapped_base](void*) { UnmapFile(mapped_base); };
+  std::unique_ptr<void, decltype(unmap)> rollback{mapped_base, unmap};
+  auto* data = reinterpret_cast<char*>(mapped_base) + offset_to_granularity;
+  if (mapping_charge) {
+    mapped_memory = MappedMemoryPtr{data, [unmap, charge = std::move(mapping_charge)](void* ptr) mutable {
+                                      unmap(ptr);
+                                      charge.reset();
+                                    }};
+  } else {
+    mapped_memory = MappedMemoryPtr{data, unmap};
+  }
+  static_cast<void>(rollback.release());
 
   return Status::OK();
 }
